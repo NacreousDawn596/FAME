@@ -32,6 +32,7 @@ export interface CandidateProfile {
 export interface QueueStatusInfo {
   status: string
   position: number | null
+  attributed_rank: number | null
   filiere_code: string | null
   filiere_name: string | null
   company_name: string
@@ -110,6 +111,7 @@ export interface SummonedCandidate {
   filiere_code: string | null
   regulator: string | null
   room: string | null
+  rank: number
   attributed_at: string | null
 }
 

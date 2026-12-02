@@ -128,6 +128,7 @@ export default function StudentPage({ session, onLogout, onUnauthorized }: Props
   const called = queue?.status === 'ATTRIBUTED'
   const waiting = queue?.status === 'WAITING'
   const position = queue?.position
+  const attributedRank = queue?.attributed_rank
   const step = called ? 2 : waiting && position != null && position <= 2 ? 1 : 0
 
   if (loading) {
@@ -145,8 +146,12 @@ export default function StudentPage({ session, onLogout, onUnauthorized }: Props
             <span>STATUT ACTUEL<strong>{called ? 'APPELÉ' : waiting ? 'EN ATTENTE' : queue?.status}</strong></span>
           </div>
           <div className="ticket-number">
-            <span>Votre rang actuel</span>
-            <strong>{waiting && position != null ? `#${String(position).padStart(2, '0')}` : '—'}</strong>
+            <span>{called ? "Votre rang d'appel" : 'Votre rang actuel'}</span>
+            <strong>
+              {waiting && position != null ? `#${String(position).padStart(2, '0')}`
+                : called && attributedRank != null ? `#${String(attributedRank).padStart(2, '0')}`
+                : '—'}
+            </strong>
           </div>
           <div className="eta">
             <Icon name="clock" />

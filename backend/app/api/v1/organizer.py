@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+import httpx
 from sqlalchemy import select
 
 from app.config import settings
@@ -245,7 +246,6 @@ async def _fifo(
     )
     if eid:
         event_ids.append(eid)
-    event_ids += await notif.schedule_threshold_notifications(session, filiere_code)
 
     await _log_outcome(session, organizer, "organizer.attribute_fifo", outcome)
     await session.commit()
@@ -275,7 +275,6 @@ async def attribute_manual(
     )
     if eid:
         event_ids.append(eid)
-    event_ids += await notif.schedule_threshold_notifications(session, outcome.affected_filiere)
 
     await _log_outcome(session, organizer, "organizer.attribute_manual", outcome)
     await session.commit()
@@ -290,7 +289,7 @@ async def undo_attribution(candidate_id: int, session: SessionDep, organizer: Cu
     except AttributionError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
 
-    event_ids = await _reentry_events(session, outcome, NotificationEventType.REVERSED)
+    event_ids: list[int] = []
     await session.commit()
     await _post_commit_effects(outcome, event_ids)
     return _result(outcome)
@@ -303,7 +302,7 @@ async def return_to_queue(candidate_id: int, session: SessionDep, organizer: Cur
     except AttributionError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
 
-    event_ids = await _reentry_events(session, outcome, NotificationEventType.RETURNED)
+    event_ids: list[int] = []
     await session.commit()
     await _post_commit_effects(outcome, event_ids)
     return _result(outcome)
@@ -322,14 +321,6 @@ async def cancel_candidate(
         raise HTTPException(exc.status_code, exc.detail) from exc
 
     event_ids: list[int] = []
-    eid = await _schedule_candidate_notification(
-        session, outcome.candidate_id, NotificationEventType.CANCELLED, None, outcome.affected_filiere,
-        f"cand:{outcome.candidate_id}:cancelled",
-    )
-    if eid:
-        event_ids.append(eid)
-    event_ids += await notif.schedule_threshold_notifications(session, outcome.affected_filiere)
-
     await session.commit()
     await _post_commit_effects(outcome, event_ids)
     return _result(outcome)
@@ -342,7 +333,7 @@ async def restore_candidate(candidate_id: int, session: SessionDep, organizer: C
     except AttributionError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
 
-    event_ids = await _reentry_events(session, outcome, NotificationEventType.RETURNED)
+    event_ids: list[int] = []
     await session.commit()
     await _post_commit_effects(outcome, event_ids)
     return _result(outcome)
@@ -407,27 +398,10 @@ async def undo_last(session: SessionDep, organizer: CurrentOrganizer):
     except AttributionError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
 
-    # Determine the appropriate notification based on resulting status.
-    if outcome.new_status == "WAITING":
-        event_type = NotificationEventType.REVERSED
-        event_ids = await _reentry_events(session, outcome, event_type)
-    else:
-        event_ids = []
+    event_ids: list[int] = []
     await session.commit()
     await _post_commit_effects(outcome, event_ids)
     return _result(outcome)
-
-
-async def _reentry_events(session, outcome: AttributionOutcome, event_type: NotificationEventType) -> list[int]:
-    event_ids: list[int] = []
-    eid = await _schedule_candidate_notification(
-        session, outcome.candidate_id, event_type, None, outcome.affected_filiere,
-        f"cand:{outcome.candidate_id}:{event_type.value}",
-    )
-    if eid:
-        event_ids.append(eid)
-    event_ids += await notif.schedule_threshold_notifications(session, outcome.affected_filiere)
-    return event_ids
 
 
 def _result(outcome: AttributionOutcome) -> AttributionResult:
@@ -532,3 +506,25 @@ async def test_notification(
         "subscriptions": len(subs),
         "event_id": event_id,
     }
+
+
+@router.get("/whatsapp-status")
+async def whatsapp_status(session: SessionDep, organizer: CurrentOrganizer):
+    """Probe the WhatsApp bridge and report whether the account is connected/suspended."""
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.get(f"{settings.whatsapp_bridge_url}/health")
+        if resp.status_code != 200:
+            return {
+                "connected": False,
+                "suspended": True,
+                "reason": f"bridge returned HTTP {resp.status_code}",
+            }
+        data = resp.json()
+        return {
+            "connected": bool(data.get("ready")),
+            "suspended": bool(data.get("suspended")),
+            "reason": data.get("reason"),
+        }
+    except Exception as exc:  # noqa: BLE001 - bridge down is reported, not raised
+        return {"connected": False, "suspended": True, "reason": f"bridge unreachable: {exc}"}

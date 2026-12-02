@@ -12,7 +12,7 @@ from app.models.enums import QueueStatus
 from app.security.passwords import hash_password
 from app.services import attribution as attr
 from app.services.attribution import AttributionError
-from app.services.queue import get_queue_position, register_candidate
+from app.services.queue import get_attributed_position, get_queue_position, register_candidate
 
 
 def ident(ensam, name="A", last="B", filiere="GI-ILSI"):
@@ -193,3 +193,60 @@ async def test_concurrent_fifo_no_double_attribution():
             await s.execute(select(QueueEntry).where(QueueEntry.status == QueueStatus.ATTRIBUTED))
         ).scalars().all()
         assert len(attributed_count) == len(attributed)
+
+
+async def test_arrive_removes_from_attributed_and_reranks():
+    org_id = await _make_organizer()
+    async with SessionFactory() as s:
+        await _register(s, ["E1", "E2", "E3"])
+        await s.commit()
+
+        # Summon all three.
+        for _ in range(3):
+            await attr.attribute_next(s, org_id, "GI-ILSI")
+        await s.commit()
+
+        c1, e1 = await _entry(s, "E1")
+        _, e2 = await _entry(s, "E2")
+        _, e3 = await _entry(s, "E3")
+        assert await get_attributed_position(s, e1) == 1
+        assert await get_attributed_position(s, e2) == 2
+        assert await get_attributed_position(s, e3) == 3
+
+        # E1 arrives -> COMPLETED, removed from the attributed list.
+        await attr.complete_candidate(s, org_id, c1.id)
+        await s.commit()
+
+        _, e1b = await _entry(s, "E1")
+        assert e1b.status == QueueStatus.COMPLETED
+
+        _, e2b = await _entry(s, "E2")
+        _, e3b = await _entry(s, "E3")
+        # Remaining summoned candidates re-rank up.
+        assert await get_attributed_position(s, e2b) == 1
+        assert await get_attributed_position(s, e3b) == 2
+
+
+async def test_attributed_rank_is_global_across_filieres():
+    org_id = await _make_organizer()
+    async with SessionFactory() as s:
+        await _register(s, ["E1"], filiere="GI-ILSI")
+        await _register(s, ["E2"], filiere="GC")
+        await _register(s, ["E3"], filiere="GI-ILSI")
+        await s.commit()
+
+        # Attribute across filières: E1 (GI), E2 (GC), E3 (GI).
+        await attr.attribute_next(s, org_id, "GI-ILSI")  # E1
+        await s.commit()
+        await attr.attribute_next(s, org_id, "GC")  # E2
+        await s.commit()
+        await attr.attribute_next(s, org_id, "GI-ILSI")  # E3
+        await s.commit()
+
+        _, e1 = await _entry(s, "E1")
+        _, e2 = await _entry(s, "E2")
+        _, e3 = await _entry(s, "E3")
+        # Rank is global (by attribution order), not per filière.
+        assert await get_attributed_position(s, e1) == 1
+        assert await get_attributed_position(s, e2) == 2
+        assert await get_attributed_position(s, e3) == 3

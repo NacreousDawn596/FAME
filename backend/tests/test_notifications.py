@@ -32,14 +32,3 @@ async def test_deduplication_skips_repeat():
 
         count = (await s.execute(select(func.count()).select_from(NotificationEvent))).scalar_one()
         assert count == 1
-
-
-async def test_threshold_notifications_for_top_candidates():
-    async with SessionFactory() as s:
-        for code in ["E1", "E2", "E3", "E4", "E5", "E6"]:
-            await register_candidate(s, ident(code))
-        await s.commit()
-
-        ids = await notif.schedule_threshold_notifications(s, "GI-ILSI")
-        await s.commit()
-        assert len(ids) == 5  # positions 1..5 (approaching threshold = 5)

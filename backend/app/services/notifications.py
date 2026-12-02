@@ -1,4 +1,8 @@
-"""Notification scheduling, payload construction, and threshold logic."""
+"""Notification scheduling and payload construction.
+
+Only the ATTRIBUTED event ("your turn has arrived") is scheduled; threshold
+("approaching"/"urgent") and re-entry notifications were removed by design.
+"""
 
 from __future__ import annotations
 
@@ -9,8 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models import Candidate, NotificationEvent, QueueEntry
-from app.models.enums import NotificationEventType, NotificationStatus, QueueStatus
+from app.models import Candidate, NotificationEvent
+from app.models.enums import NotificationEventType, NotificationStatus
 
 DEDUP_WINDOW_SECONDS = 60
 
@@ -88,50 +92,3 @@ async def schedule_notification(
     await session.flush()
     return event
 
-
-async def schedule_threshold_notifications(
-    session: AsyncSession, filiere_code: str | None
-) -> list[int]:
-    """Notify top-of-queue waiting candidates whose position crosses a threshold.
-
-    Returns the list of NotificationEvent ids created (empty if none).
-    """
-    threshold = settings.notification_approaching_threshold
-    urgent = settings.notification_urgent_threshold
-
-    stmt = (
-        select(QueueEntry)
-        .where(
-            (QueueEntry.filiere_code == filiere_code)
-            if filiere_code is not None
-            else QueueEntry.filiere_code.is_(None),
-            QueueEntry.status == QueueStatus.WAITING,
-        )
-        .order_by(QueueEntry.joined_at, QueueEntry.id)
-        .limit(threshold)
-    )
-    entries = (await session.execute(stmt)).scalars().all()
-
-    event_ids: list[int] = []
-    for position, entry in enumerate(entries, start=1):
-        if position == 1:
-            event_type = NotificationEventType.IMMEDIATE
-        elif position <= urgent:
-            event_type = NotificationEventType.URGENT
-        elif position <= threshold:
-            event_type = NotificationEventType.APPROACHING
-        else:
-            continue
-
-        candidate = await session.get(Candidate, entry.candidate_id)
-        if candidate is None:
-            continue
-        payload = build_payload(event_type, candidate, position, filiere_code)
-        dedup_key = f"cand:{candidate.id}:{event_type.value}:{position}"
-        event = await schedule_notification(
-            session, candidate.id, event_type, payload, dedup_key
-        )
-        if event is not None:
-            event_ids.append(event.id)
-
-    return event_ids

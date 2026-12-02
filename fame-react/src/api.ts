@@ -125,6 +125,10 @@ export const api = {
       method: 'POST',
       headers: { 'X-CSRF-Token': csrf },
     }),
+  whatsappStatus: () =>
+    request<{ connected: boolean; suspended: boolean; reason: string | null }>(
+      '/api/v1/organizer/whatsapp-status',
+    ),
 
   // Public
   publicDisplay: () => request<PublicDisplay>('/api/v1/public/display'),

@@ -33,6 +33,25 @@ async def get_queue_position(
     return int(count) + 1
 
 
+async def get_attributed_position(
+    session: AsyncSession,
+    entry: QueueEntry,
+) -> int:
+    """Number of summoned (ATTRIBUTED) candidates ahead of `entry` + 1.
+
+    GLOBAL across all filières, ordered by attribution timestamp (tie-broken by
+    id), so each called candidate sees their rank among the currently-summoned
+    candidates regardless of filière.
+    """
+    ahead = select(func.count()).select_from(QueueEntry).where(
+        QueueEntry.status == QueueStatus.ATTRIBUTED,
+        (QueueEntry.attributed_at < entry.attributed_at)
+        | ((QueueEntry.attributed_at == entry.attributed_at) & (QueueEntry.id < entry.id)),
+    )
+    count = (await session.execute(ahead)).scalar_one()
+    return int(count) + 1
+
+
 async def get_active_queue_entry(
     session: AsyncSession, candidate_id: int
 ) -> QueueEntry | None:
@@ -136,6 +155,7 @@ async def get_candidate_status(
         return {
             "status": "NOT_REGISTERED",
             "position": None,
+            "attributed_rank": None,
             "filiere_code": candidate.filiere_code,
             "filiere_name": get_filiere_name(candidate.filiere_code),
             "company_name": await company_name,
@@ -150,12 +170,17 @@ async def get_candidate_status(
     if entry.status == QueueStatus.WAITING:
         position = await get_queue_position(session, entry)
 
+    attributed_rank = None
+    if entry.status == QueueStatus.ATTRIBUTED:
+        attributed_rank = await get_attributed_position(session, entry)
+
     status = entry.status.value
     message = _status_message(status)
 
     return {
         "status": status,
         "position": position,
+        "attributed_rank": attributed_rank,
         "filiere_code": entry.filiere_code or candidate.filiere_code,
         "filiere_name": get_filiere_name(entry.filiere_code or candidate.filiere_code),
         "company_name": await company_name,

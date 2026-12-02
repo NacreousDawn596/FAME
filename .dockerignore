@@ -1,0 +1,65 @@
+# ---------------------------------------------------------------------------
+# Docker build context — keep this tiny so `docker compose up --build` is fast.
+# ---------------------------------------------------------------------------
+
+# VCS / git
+.git
+.gitignore
+.github
+
+# Secrets & local env (never bake into images)
+.env
+.env.*
+*.local
+instances.csv
+.run/
+exports/
+*.pem
+*.key
+keys/
+vapid_keys/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+test-results/
+playwright-report/
+
+# WhatsApp bridge — Chrome session data & deps are large and never needed at build
+.wwebjs_auth/
+.wwebjs_cache/
+bridge/sessions/
+bridge/node_modules/
+
+# The bridge runs natively (not containerized) — exclude it entirely from build
+bridge/
+
+# Unused alternate frontend (the real frontend is fame-react/)
+frontend/
+
+# Cloudflare / Nix / editor cruft
+.wrangler/
+result
+result-*
+.direnv/
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Misc
+*.log
+docs/

@@ -4,6 +4,11 @@ const QRCode = require('qrcode');
 const express = require('express');
 
 let latestQr = '';
+let suspended = false;
+let lastReason = null;
+
+// WhatsApp states that mean the number is blocked/banned/conflicted (needs a re-scan).
+const BLOCKED_STATES = new Set(['SMB_TOS_BLOCK', 'PROXYBLOCK', 'CONFLICT', 'DEPRECATED_VERSION', 'TIMEOUT']);
 
 const client = new Client({
   authStrategy: new LocalAuth({ dataPath: process.env.SESSION_DIR || './.wwebjs_auth' }),
@@ -23,6 +28,8 @@ client.on('qr', (qr) => {
 });
 
 client.on('ready', () => {
+  suspended = false;
+  lastReason = null;
   console.log('WHATSAPP_READY');
 });
 
@@ -31,7 +38,19 @@ client.on('authenticated', () => {
 });
 
 client.on('auth_failure', (msg) => {
+  suspended = true;
+  lastReason = `auth_failure: ${msg}`;
   console.error('WHATSAPP_AUTH_FAILURE', msg);
+});
+
+client.on('disconnected', (reason) => {
+  suspended = true;
+  lastReason = `disconnected: ${reason}`;
+  console.error('WHATSAPP_DISCONNECTED', reason);
+});
+
+client.on('change_state', (state) => {
+  console.log('WHATSAPP_STATE', state);
 });
 
 client.initialize();
@@ -56,15 +75,24 @@ app.post('/send', async (req, res) => {
 app.get('/health', async (_req, res) => {
   let ready = false;
   let alive = false;
+  let state = null;
   try {
-    const state = await client.getState();
+    state = await client.getState();
     alive = true;
     ready = state === 'CONNECTED' && client.info !== undefined;
   } catch {
     alive = false;
     ready = false;
   }
-  res.json({ ok: true, ready, alive });
+  const blocked = state !== null && BLOCKED_STATES.has(state);
+  res.json({
+    ok: true,
+    ready,
+    alive,
+    suspended: suspended || blocked,
+    reason: lastReason || (blocked ? `state:${state}` : null),
+    state,
+  });
 });
 
 // Render the current WhatsApp Web QR as a clean HTML page (scannable by phone).

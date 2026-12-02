@@ -5,9 +5,6 @@ import { connectWebSocket } from '../ws'
 import type { CandidateRow, DashboardResponse, FiliereQueue, PublicConfig, SummonedCandidate } from '../types'
 import type { Session } from '../auth'
 
-/** Time window (seconds) the organizer gives a summoned candidate to arrive. */
-const SUMMON_SECONDS = 300
-
 /** localStorage keys for the free-text regulator / room (persist unless changed). */
 const STORAGE_REGULATOR = 'fame:regulator'
 const STORAGE_ROOM = 'fame:room'
@@ -33,6 +30,7 @@ export default function OrganizerPage({ session, onLogout, onOpenPublic, onUnaut
   const [tick, setTick] = useState(0)
   const [notice, setNotice] = useState('')
   const [lastAction, setLastAction] = useState<{ name: string; code: string } | null>(null)
+  const [whatsapp, setWhatsapp] = useState<{ connected: boolean; suspended: boolean; reason: string | null } | null>(null)
 
   const load = async () => {
     try {
@@ -59,10 +57,29 @@ export default function OrganizerPage({ session, onLogout, onOpenPublic, onUnaut
     }
   }
 
-  // Re-render every second so the countdown timers stay live.
+  // Re-render every second so the elapsed timers stay live.
   useEffect(() => {
     const timer = setInterval(() => setTick((t) => t + 1), 1000)
     return () => clearInterval(timer)
+  }, [])
+
+  // Poll the WhatsApp bridge so the organizer is warned if the number is suspended.
+  useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      try {
+        const status = await api.whatsappStatus()
+        if (!cancelled) setWhatsapp(status)
+      } catch {
+        if (!cancelled) setWhatsapp({ connected: false, suspended: true, reason: 'bridge unreachable' })
+      }
+    }
+    check()
+    const timer = setInterval(check, 15000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
   }, [])
 
   // Persist the free-text regulator / room across reloads.
@@ -165,10 +182,11 @@ export default function OrganizerPage({ session, onLogout, onOpenPublic, onUnaut
     }
   }
 
-  const remainingSeconds = (attributedAt: string | null): number => {
+  // Elapsed time since the candidate was summoned (counts up from 00:00).
+  const elapsedSeconds = (attributedAt: string | null): number => {
     if (!attributedAt) return 0
     const elapsed = (Date.now() - new Date(attributedAt).getTime()) / 1000
-    return Math.max(0, Math.round(SUMMON_SECONDS - elapsed))
+    return Math.max(0, Math.floor(elapsed))
   }
 
   const waitingTotal = stats?.waiting ?? queues.reduce((sum, q) => sum + q.waiting, 0)
@@ -179,6 +197,16 @@ export default function OrganizerPage({ session, onLogout, onOpenPublic, onUnaut
     <div className="organizer-page">
       <AppHeader company={companyName || 'FAME'} userName={session.name} userRole="Organisateur" onLogout={onLogout} onOpenPublic={onOpenPublic} />
       <main className="organizer-main">
+        {whatsapp?.suspended && (
+          <div className="whatsapp-alert">
+            <Icon name="bell" size={18} />
+            <div>
+              <strong>WhatsApp indisponible</strong>
+              <span>{whatsapp.reason || 'Compte suspendu ou déconnecté — les notifications WhatsApp ne partent pas.'}</span>
+            </div>
+          </div>
+        )}
+
         <section className="organizer-heading">
           <div>
             <span className="eyebrow">ESPACE ORGANISATEUR · CONTRÔLE CENTRAL</span>
@@ -229,25 +257,24 @@ export default function OrganizerPage({ session, onLogout, onOpenPublic, onUnaut
                 <span className="eyebrow">EN ATTENTE D'ARRIVÉE</span>
                 <h2>Candidats convoqués ({summoned.length})</h2>
               </div>
-              <span className="summoned-live-pill"><i /> Décompte en direct</span>
+              <span className="summoned-live-pill"><i /> Temps d'attente en direct</span>
             </div>
             <div className="summoned-list">
               {summoned.map((c) => {
-                const left = remainingSeconds(c.attributed_at)
-                const expired = left === 0
+                const elapsed = elapsedSeconds(c.attributed_at)
                 return (
-                  <article className={`summoned-card ${expired ? 'expired' : ''}`} key={c.candidate_id}>
+                  <article className="summoned-card" key={c.candidate_id}>
                     <div className="summoned-top">
-                      <div className="avatar">{c.name.slice(0, 2)}</div>
+                      <div className="summoned-rank">#{c.rank}</div>
                       <div className="summoned-info">
                         <strong>{c.name}</strong>
                         <span>{c.ensam_code} · {c.filiere_code ?? 'Sans filière'}</span>
                         <small>Affecté(e) à : {c.regulator ?? '—'} ({c.room ?? '—'})</small>
                       </div>
-                      <div className={`summoned-timer ${expired ? 'timer-expired' : ''}`}>
+                      <div className="summoned-timer">
                         <Icon name="clock" size={14} />
-                        <strong>{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</strong>
-                        <small>{expired ? 'Délai dépassé' : 'restant'}</small>
+                        <strong>{String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}</strong>
+                        <small>en attente</small>
                       </div>
                     </div>
                     <div className="summoned-actions">

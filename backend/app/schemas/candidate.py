@@ -26,6 +26,7 @@ class ContactUpdateRequest(BaseModel):
 class QueueStatusResponse(BaseModel):
     status: str
     position: int | None
+    attributed_rank: int | None
     filiere_code: str | None
     filiere_name: str | None
     company_name: str

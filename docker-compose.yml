@@ -25,6 +25,7 @@ x-common-env: &common-env
   DEFAULT_COMPANY_NAME: ${DEFAULT_COMPANY_NAME:-FAME Recruitment}
   REGULATORS: ${REGULATORS:-}
   ROOMS: ${ROOMS:-}
+  WHATSAPP_BRIDGE_URL: ${WHATSAPP_BRIDGE_URL:-http://host.docker.internal:3000}
 
 services:
   postgres:
@@ -71,6 +72,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *common-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -95,7 +98,6 @@ services:
     command: ["arq", "app.workers.notifications.WorkerSettings"]
     environment:
       <<: *common-env
-      WHATSAPP_BRIDGE_URL: ${WHATSAPP_BRIDGE_URL:-http://host.docker.internal:3000}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -136,6 +138,22 @@ services:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     networks:
       - fame
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Cloudflare tunnel (remote-managed). Runs on the host network so the tunnel's
+  # Cloudflare-side ingress (`http://localhost:<PORT>`) resolves to the nginx
+  # port published on the host — same as the previous systemd service did.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARED_TOKEN:-}
+    depends_on:
+      - nginx
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }

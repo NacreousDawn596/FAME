@@ -192,6 +192,7 @@ def build_app_env(inst: dict, bridge_port: int, previous: dict[str, str] | None 
             "ORGANIZER_INITIAL_PASSWORD": password,
             "DEFAULT_COMPANY_NAME": company,
             "WHATSAPP_BRIDGE_URL": f"http://host.docker.internal:{bridge_port}",
+            "CLOUDFLARED_TOKEN": inst["token"],
         }
     )
     credentials = {
@@ -373,7 +374,6 @@ def main() -> None:
     if args.down:
         for inst in apps:
             docker_compose_down(inst["name"])
-            subprocess.run(["systemctl", "--user", "disable", "--now", f"cloudflared-{inst['name']}.service"])
         if home:
             subprocess.run(["systemctl", "--user", "disable", "--now", "cloudflared-fame.service"])
             subprocess.run(["systemctl", "--user", "disable", "--now", "fame-home.service"])
@@ -399,9 +399,9 @@ def main() -> None:
                 cwd=ROOT,
             )
         docker_compose(inst["name"], env_path, build=not args.no_build)
-        install_cloudflared_service(inst["name"], inst["token"])
 
-    # 2. Home screen (static) + its tunnel.
+    # 2. Home screen (static) + its tunnel (still systemd: it's a static page,
+    #    not part of the compose stacks).
     generate_home(instances)
     if home:
         install_home_service(home["port"])

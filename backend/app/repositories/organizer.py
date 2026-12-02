@@ -261,7 +261,12 @@ async def filiere_queue_detail(session: AsyncSession, code: str | None) -> list[
 
 
 async def summoned_candidates(session: AsyncSession) -> list[dict]:
-    """Candidates currently summoned (ATTRIBUTED), for the organizer wait panel."""
+    """Candidates currently summoned (ATTRIBUTED), for the organizer wait panel.
+
+    Each entry carries a 1-based ``rank`` — the order the candidate was
+    summoned relative to the others currently attributed, by attribution
+    timestamp (tie-broken by queue-entry id).
+    """
     rows = (
         await session.execute(
             select(
@@ -276,7 +281,7 @@ async def summoned_candidates(session: AsyncSession) -> list[dict]:
             )
             .join(Candidate, Candidate.id == QueueEntry.candidate_id)
             .where(QueueEntry.status == QueueStatus.ATTRIBUTED)
-            .order_by(QueueEntry.attributed_at)
+            .order_by(QueueEntry.attributed_at, QueueEntry.id)
         )
     ).all()
     return [
@@ -287,9 +292,10 @@ async def summoned_candidates(session: AsyncSession) -> list[dict]:
             "filiere_code": r.filiere_code,
             "regulator": r.regulator,
             "room": r.room,
+            "rank": rank,
             "attributed_at": r.attributed_at.isoformat() if r.attributed_at else None,
         }
-        for r in rows
+        for rank, r in enumerate(rows, start=1)
     ]
 
 
